@@ -29,6 +29,8 @@ def create_app(test_config: dict | None = None) -> Flask:
     app.cli.add_command(_init_db_cmd)
     app.cli.add_command(_seed_cmd)
     _register_routes(app)
+    from . import routes_rental
+    routes_rental.register(app)
     _register_error_handlers(app)
     return app
 

@@ -4,10 +4,10 @@ from __future__ import annotations
 import sqlite3
 
 from .db import get_db
+from .errors import ServiceError
+from . import rental
 
-
-class ServiceError(Exception):
-    """可向用户展示的业务规则错误（HTTP 400）。"""
+__all__ = ["ServiceError"]
 
 
 def db() -> sqlite3.Connection:
@@ -128,6 +128,10 @@ def upsert_shot_prop(shot_id: int, prop_id: int, end_state: str,
     if not end_state:
         raise ServiceError("镜尾状态不能为空。")
     conn = db()
+    is_new = conn.execute(
+        "SELECT 1 FROM shot_prop WHERE shot_id = ? AND prop_id = ?",
+        (shot_id, prop_id),
+    ).fetchone() is None
     conn.execute(
         """
         INSERT INTO shot_prop (shot_id, prop_id, end_state, note)
@@ -138,6 +142,9 @@ def upsert_shot_prop(shot_id: int, prop_id: int, end_state: str,
         (shot_id, prop_id, end_state, _clean(note)),
     )
     conn.commit()
+    if is_new:
+        # 分镜的待租道具清单变了：撤回该镜定档，旧排期方案随即失效
+        rental.on_shot_prop_added(shot_id, prop_id)
 
 
 def shots_touching_prop(prop_id: int) -> list[sqlite3.Row]:

@@ -1,0 +1,262 @@
+{% extends "base.html" %}
+{% block title %}道具租赁排期{% endblock %}
+{% block body %}
+<h2>道具租赁排期与定档</h2>
+<p class="muted">
+  在分镜页填拟拍日；在这里为最多 {{ s.max_props }} 件待租道具登记日租、每次起租费和押金，
+  选连续 {{ s.window_length }} 天并逐日填押金总额上限，系统按分镜用物排出总租金最低的租法。
+  租期首尾两日都计租、都占押金，空档照算；同一件道具同日只租一次。
+  道具组逐段签单；排期、报价、额度或相关签单变动后，旧方案会被拒签，请重新排期。
+</p>
+
+{# ------------------------------------------------------------------ #}
+<h3>一、待租道具报价（最多 {{ s.max_props }} 件）</h3>
+{% if s.quotes %}
+<table>
+  <tr><th>道具</th><th>日租</th><th>每次起租费</th><th>押金</th><th>改价</th><th></th></tr>
+  {% for q in s.quotes %}
+  <tr>
+    <td>{{ q.prop_code }} {{ q.prop_name }}</td>
+    <td>{{ q.daily_rate }}</td>
+    <td>{{ q.service_fee }}</td>
+    <td>{{ q.deposit }}</td>
+    <td>
+      <form method="post" action="{{ url_for('rental_quote_save') }}"
+            class="inline-line">
+        <input type="hidden" name="prop_id" value="{{ q.prop_id }}">
+        <input type="number" min="0" step="0.01" name="daily_rate"
+               value="{{ q.daily_rate }}" style="width:80px">
+        <input type="number" min="0" step="0.01" name="service_fee"
+               value="{{ q.service_fee }}" style="width:80px">
+        <input type="number" min="0" step="0.01" name="deposit"
+               value="{{ q.deposit }}" style="width:90px">
+        <button class="btn" type="submit">保存</button>
+      </form>
+    </td>
+    <td>
+      <form method="post"
+            action="{{ url_for('rental_quote_delete', prop_id=q.prop_id) }}">
+        <button class="btn gray" type="submit">移出</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="muted">还没有待租道具。</p>
+{% endif %}
+
+{% if s.quotes|length < s.max_props %}
+<form method="post" action="{{ url_for('rental_quote_save') }}" class="card">
+  <div class="grid">
+    <label>道具
+      <select name="prop_id" required>
+        {% for p in s.quote_props if not p.quoted %}
+        <option value="{{ p.id }}">{{ p.code }} {{ p.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>日租<input type="number" min="0" step="0.01" name="daily_rate" required></label>
+    <label>每次起租费<input type="number" min="0" step="0.01" name="service_fee" required></label>
+    <label>押金<input type="number" min="0" step="0.01" name="deposit" required></label>
+  </div>
+  <p><button class="btn" type="submit">登记待租道具</button></p>
+</form>
+{% else %}
+<p class="muted">待租道具已达上限 {{ s.max_props }} 件，如需新增请先移出一件。</p>
+{% endif %}
+
+{# ------------------------------------------------------------------ #}
+<h3>二、排期窗口与每日押金总额上限</h3>
+<form method="post" action="{{ url_for('rental_window') }}" class="card">
+  <label>连续 {{ s.window_length }} 天起始日（YYYY-MM-DD）
+    <input type="text" name="window_start" required
+           value="{{ s.window_start.isoformat() if s.window_start else '' }}"
+           placeholder="2026-12-01"></label>
+  <div class="grid" style="margin-top:10px">
+    {% for i in range(s.window_length) %}
+    <label>第 {{ i + 1 }} 天
+      {% if s.window_days %}
+      <span class="muted">{{ s.window_days[i].isoformat() }}</span>
+      {% endif %}
+      <input type="number" min="0" step="0.01" name="cap_{{ i }}" required
+             value="{{ s.caps.get(s.window_days[i], '') if s.window_days else '' }}">
+    </label>
+    {% endfor %}
+  </div>
+  <p><button class="btn" type="submit">保存窗口与上限</button></p>
+</form>
+<form method="post" action="{{ url_for('rental_plan_generate') }}"
+      style="margin-top:-6px">
+  {% if s.window_start %}
+  <input type="hidden" name="window_start" value="{{ s.window_start.isoformat() }}">
+  {% endif %}
+  <button class="btn green" type="submit">按分镜用物排期</button>
+</form>
+
+{# ------------------------------------------------------------------ #}
+<h3>三、排期结果</h3>
+{% set plan = s.plan %}
+{% if not plan %}
+<p class="muted">还没有排期方案。上面设置窗口后点「按分镜用物排期」。</p>
+{% elif not plan.feasible %}
+<div class="flash error">
+  排不齐：以下日期押金总额超出上限，即使按最省的方式逐日只租必需道具也超。
+</div>
+<table>
+  <tr><th>日期</th><th>押金上限</th><th>至少需要</th><th>超出</th><th>涉及道具</th></tr>
+  {% for i in plan.issues %}
+  <tr>
+    <td>{{ i.day }}</td>
+    <td>{{ i.cap }}</td>
+    <td>{{ i.required }}</td>
+    <td class="diff">{{ i.required - i.cap }}</td>
+    <td>{{ i.prop_codes }}</td>
+  </tr>
+  {% endfor %}
+</table>
+<p class="muted">可调整报价/押金、放宽上限，或改拟拍日后再排。</p>
+{% else %}
+<p>
+  窗口 {{ plan.run.window_start }} ～ {{ plan.run.window_end }}；
+  新租总租金 <b>{{ plan.run.total_rent }}</b>，
+  已签单租金 {{ plan.run.contract_rent }}，
+  合计 <b>{{ plan.run.total_cost }}</b>。
+  <span class="muted">（方案版本 v{{ plan.run.base_version }}，当前 v{{ s.version }}）</span>
+</p>
+{% if not plan.current %}
+<div class="flash error">
+  此方案已因排期、报价、额度上限、分镜清单或相关签单变动而失效：
+  旧方案不能签，请重新排期后再逐段签单。
+</div>
+{% endif %}
+{% if plan.segments %}
+<table>
+  <tr><th>道具</th><th>租期</th><th>天数</th><th>日租</th><th>起租费</th>
+      <th>租金</th><th>押金/日</th><th>签单</th></tr>
+  {% for seg in plan.segments %}
+  <tr>
+    <td>{{ seg.prop_code }} {{ seg.prop_name }}</td>
+    <td>{{ seg.start_date }} ～ {{ seg.end_date }}</td>
+    <td>{{ seg.days }}</td>
+    <td>{{ seg.daily_rate }}</td>
+    <td>{{ seg.service_fee }}</td>
+    <td>{{ seg.rent_total }}</td>
+    <td>{{ seg.deposit }}</td>
+    <td>
+      {% if seg.signed %}
+        <span class="tag done">已签单</span>
+      {% elif not plan.current %}
+        <span class="muted">需重排</span>
+      {% else %}
+      <form method="post"
+            action="{{ url_for('rental_sign_segment', plan_id=seg.id) }}">
+        <button class="btn" type="submit">签这一段</button>
+      </form>
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="muted">窗口内没有需要新租的段（可能都已签单或无拍摄需求）。</p>
+{% endif %}
+
+<h4>逐日押金占用</h4>
+<table>
+  <tr><th>日期</th><th>方案占用</th><th>已签单占用</th><th>合计</th><th>上限</th><th>余量</th></tr>
+  {% for d in plan.day_totals %}
+  <tr {% if d.cap is not none and d.total_deposit > d.cap %}style="background:#fff7f6"{% endif %}>
+    <td>{{ d.day.isoformat() }}</td>
+    <td>{{ d.plan_deposit }}</td>
+    <td>{{ d.contract_deposit }}</td>
+    <td><b>{{ d.total_deposit }}</b></td>
+    <td>{{ d.cap if d.cap is not none else '—' }}</td>
+    <td>
+      {% if d.cap is not none %}
+        <span class="{% if d.total_deposit > d.cap %}diff{% else %}same{% endif %}">
+          {{ d.cap - d.total_deposit }}
+        </span>
+      {% else %}—{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+
+{# ------------------------------------------------------------------ #}
+<h3>四、已签单（固定履行，不随调期/改价变化）</h3>
+{% if plan and plan.contracts %}
+<table>
+  <tr><th>#</th><th>道具</th><th>原起止日</th><th>租金</th><th>押金</th><th>签订时间</th></tr>
+  {% for c in plan.contracts %}
+  <tr>
+    <td>{{ c.id }}</td>
+    <td>{{ c.prop_code }} {{ c.prop_name }}</td>
+    <td>{{ c.start_date }} ～ {{ c.end_date }}</td>
+    <td>{{ c.rent_total }}</td>
+    <td>{{ c.deposit }}</td>
+    <td>{{ c.signed_at }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="muted">还没有已签单。</p>
+{% endif %}
+
+{# ------------------------------------------------------------------ #}
+<h3>五、分镜定档</h3>
+<p class="muted">分镜当天的待租道具都有已签单覆盖才可定档；拟拍日或待租清单变化会自动撤回定档。</p>
+<table>
+  <tr><th>镜号</th><th>拟拍日</th><th>当天待租道具</th><th>已签单覆盖</th><th>定档</th><th>操作</th></tr>
+  {% for row in s.shots %}
+  {% set shot = row.shot %}
+  <tr>
+    <td>{{ shot.seq }} {{ shot.code }} {{ shot.title }}</td>
+    <td>
+      <form class="inline" method="post"
+            action="{{ url_for('shot_shoot_date', shot_id=shot.id) }}">
+        <input type="text" name="shoot_date" value="{{ shot.shoot_date or '' }}"
+               placeholder="YYYY-MM-DD" style="width:120px">
+        <button class="btn gray" type="submit">保存</button>
+      </form>
+    </td>
+    <td>{{ row.needs|length }} 件
+      {% if row.needs %}<br><span class="muted">
+        {% for p in row.needs %}{{ p.code }}{% if not loop.last %}、{% endif %}{% endfor %}
+      </span>{% endif %}
+    </td>
+    <td>
+      {% if not shot.shoot_date %}<span class="muted">未排拍</span>
+      {% elif row.missing %}
+        <span class="diff">缺 {{ row.missing|length }} 件</span>
+        <br><span class="muted">
+          {% for p in row.missing %}{{ p.code }}{% if not loop.last %}、{% endif %}{% endfor %}
+        </span>
+      {% else %}<span class="same">全部覆盖</span>{% endif %}
+    </td>
+    <td>
+      {% if shot.locked_at %}<span class="tag done">已定档</span>
+        <br><span class="muted">{{ shot.locked_at }}
+        {% if shot.locked_by %} / {{ shot.locked_by }}{% endif %}</span>
+      {% else %}<span class="muted">未定档</span>{% endif %}
+    </td>
+    <td>
+      {% if shot.locked_at %}
+      <form method="post" action="{{ url_for('shot_unlock', shot_id=shot.id) }}">
+        <button class="btn gray" type="submit">撤回定档</button>
+      </form>
+      {% elif shot.shoot_date and not row.missing %}
+      <form method="post" action="{{ url_for('shot_lock', shot_id=shot.id) }}">
+        <input type="text" name="confirmed_by" placeholder="确认人（可选）"
+               style="width:110px">
+        <button class="btn green" type="submit">定档</button>
+      </form>
+      {% else %}
+        <span class="muted">待补齐签单</span>
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% endblock %}

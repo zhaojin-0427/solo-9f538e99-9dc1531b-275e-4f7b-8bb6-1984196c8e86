@@ -1,8 +1,28 @@
 {% extends "base.html" %}
 {% block title %}{{ shot.code }} 分镜{% endblock %}
 {% block body %}
-<h2>分镜 {{ shot.seq }} · {{ shot.code }} {{ shot.title }}</h2>
+<h2>分镜 {{ shot.seq }} · {{ shot.code }} {{ shot.title }}
+  {% if shot.locked_at %}<span class="tag done">已定档</span>
+  {% elif shot.shoot_date %}<span class="tag preparing">待定档</span>
+  {% else %}<span class="tag">未排拍</span>{% endif %}
+</h2>
 <p class="muted">{{ shot.synopsis }}</p>
+
+<h3>拟拍日</h3>
+<form method="post" action="{{ url_for('shot_shoot_date', shot_id=shot.id) }}"
+      class="card">
+  <div class="grid">
+    <label>拟拍日（YYYY-MM-DD）
+      <input type="text" name="shoot_date" value="{{ shot.shoot_date or '' }}"
+             placeholder="2026-12-01"></label>
+    <label>当前定档
+      <input type="text" readonly
+             value="{% if shot.locked_at %}已定档 {{ shot.locked_at }}{% else %}未定档{% endif %}"></label>
+  </div>
+  <p><button class="btn" type="submit">保存拟拍日</button>
+    <a class="btn gray" href="{{ url_for('rental_board') }}">去租赁排期 / 定档</a></p>
+</form>
+<p class="muted">拟拍日或本镜待租清单有变，系统会撤回原定档，需拍摄统筹重新确认。</p>
 
 <h3>本镜用到的道具及镜尾变化</h3>
 {% if rows %}
